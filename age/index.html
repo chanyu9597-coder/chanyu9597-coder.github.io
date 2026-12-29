@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <title>AI 年齡偵測門禁系統</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; background: #f4f4f9; margin-top: 30px; }
+    video { border: 3px solid #333; border-radius: 10px; }
+    #result { font-size: 24px; font-weight: bold; margin-top: 15px; color: #2c3e50; }
+    #status { font-size: 16px; color: #555; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h2>AI 年齡偵測：智慧門禁系統</h2>
+  <video id="video" width="400" height="300" autoplay muted></video>
+  <div id="result">正在載入 AI 模型，請稍候...</div>
+  <div id="status">等待偵測中</div>
+
+  <script>
+    // ===== 請修改這裡 =====
+    const AIO_USERNAME = "chanyu9597";
+    const AIO_KEY = "aio_oFeA13YM6dsFpVHnpudJ8D6N9YQ1";
+    const AIO_FEED = "age";
+    // ======================
+
+    const video = document.getElementById('video');
+    const resultDiv = document.getElementById('result');
+    const statusDiv = document.getElementById('status');
+    let lastSendTime = 0;
+
+    // 載入 face-api 模型
+    Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri('https://justadudewhohacks.github.io/face-api.js/models'),
+      faceapi.nets.ageGenderNet.loadFromUri('https://justadudewhohacks.github.io/face-api.js/models')
+    ]).then(startVideo);
+
+    function startVideo() {
+      navigator.mediaDevices.getUserMedia({ video: {} })
+        .then(stream => { video.srcObject = stream; })
+        .catch(err => { resultDiv.innerText = "無法開啟攝影機：" + err; });
+    }
+
+    video.addEventListener('play', () => {
+      setInterval(async () => {
+        const detections = await faceapi
+          .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+          .withAgeAndGender();
+
+        if (detections.length > 0) {
+          const age = Math.round(detections[0].age);
+          let label = age >= 18 ? "成人（放行）" : (age >= 12 ? "青少年（需登記）" : "兒童（警報）");
+          resultDiv.innerText = `偵測年齡：${age} 歲 → ${label}`;
+
+          // 每 3 秒傳送一次到 Adafruit IO，避免超過免費額度
+          const now = Date.now();
+          if (now - lastSendTime > 3000) {
+            sendToAdafruit(age);
+            lastSendTime = now;
+          }
+        } else {
+          resultDiv.innerText = "未偵測到人臉";
+        }
+      }, 1000);
+    });
+
+    function sendToAdafruit(age) {
+      const url = `https://io.adafruit.com/api/v2/${AIO_USERNAME}/feeds/${AIO_FEED}/data`;
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-AIO-Key": AIO_KEY
+        },
+        body: JSON.stringify({ value: age })
+      })
+      .then(res => {
+        if (res.ok) statusDiv.innerText = `已傳送年齡 ${age} 歲至雲端`;
+        else statusDiv.innerText = "雲端傳送失敗，請檢查 Key 與 Feed 名稱";
+      })
+      .catch(err => { statusDiv.innerText = "連線錯誤：" + err; });
+    }
+  </script>
+</body>
+</html>
