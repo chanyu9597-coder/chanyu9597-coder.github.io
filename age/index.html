@@ -86,4 +86,14 @@ async function sendToAdafruit(age) {
   try {
     const res = await fetch(`https://io.adafruit.com/api/v2/${AIO_USERNAME}/feeds/${AIO_FEED}/data`, {
       method: "POST",
-      headers: { "Content-Type": "application/json",
+      headers: { "Content-Type": "application/json", "X-AIO-Key": AIO_KEY },
+      body: JSON.stringify({ value: age })
+    });
+    $("status").textContent = res.ok ? `已上傳年齡：${age} 歲` : `上傳失敗，代碼 ${res.status}`;
+  } catch (e) {
+    $("status").textContent = "連線錯誤：" + e.message;
+  }
+}
+</script>
+</body>
+</html>
