@@ -1,85 +1,89 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="UTF-8">
-  <title>AI 年齡偵測門禁系統</title>
-  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
-  <style>
-    body { font-family: Arial, sans-serif; text-align: center; background: #f4f4f9; margin-top: 30px; }
-    video { border: 3px solid #333; border-radius: 10px; }
-    #result { font-size: 24px; font-weight: bold; margin-top: 15px; color: #2c3e50; }
-    #status { font-size: 16px; color: #555; margin-top: 8px; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 年齡偵測：智慧門禁系統</title>
+<style>
+  body { font-family: sans-serif; text-align: center; margin: 0; padding: 12px; background: #f4f4f9; }
+  button { font-size: 18px; padding: 10px 20px; margin: 8px; width: 90%; max-width: 360px; cursor: pointer; }
+  #box { position: relative; display: inline-block; width: 100%; max-width: 480px; }
+  video { width: 100%; border-radius: 10px; border: 2px solid #333; }
+  canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  #result { font-size: 24px; font-weight: bold; margin: 10px; color: #2c3e50; }
+  #status { font-size: 16px; color: #555; }
+</style>
 </head>
 <body>
-  <h2>AI 年齡偵測：智慧門禁系統</h2>
-  <video id="video" width="400" height="300" autoplay muted></video>
-  <div id="result">正在載入 AI 模型，請稍候...</div>
-  <div id="status">等待偵測中</div>
+<h2>AI 年齡偵測：智慧門禁系統</h2>
+<button id="start">開始偵測</button>
+<div id="result">請點擊上方按鈕開始</div>
+<div id="status">等待偵測中</div>
+<div id="box">
+  <video id="video" autoplay muted playsinline></video>
+  <canvas id="canvas"></canvas>
+</div>
 
-  <script>
-    // ===== 請修改這裡 =====
-    const AIO_USERNAME = "chanyu9597";
-    const AIO_KEY = "aio_oFeA13YM6dsFpVHnpudJ8D6N9YQ1";
-    const AIO_FEED = "age";
-    // ======================
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
+<script>
+// ===== 你的 Adafruit IO 設定 =====
+const AIO_USERNAME = "chanyu9597";
+const AIO_KEY = "aio_oFeA13YM6dsFpVHnpudJ8D6N9YQ1";
+const AIO_FEED = "age";
+// ================================
 
-    const video = document.getElementById('video');
-    const resultDiv = document.getElementById('result');
-    const statusDiv = document.getElementById('status');
-    let lastSendTime = 0;
+const MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/";
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("canvas");
+let lastSendTime = 0;
 
-    // 載入 face-api 模型
-    Promise.all([
-      faceapi.nets.tinyFaceDetector.loadFromUri('https://justadudewhohacks.github.io/face-api.js/models'),
-      faceapi.nets.ageGenderNet.loadFromUri('https://justadudewhohacks.github.io/face-api.js/models')
-    ]).then(startVideo);
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  try {
+    $("result").textContent = "載入 AI 模型中…";
+    await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+    await faceapi.nets.ageGenderNet.loadFromUri(MODEL_URL);
+    
+    $("result").textContent = "請求相機權限中…";
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+    await video.play();
+    detect();
+  } catch (e) {
+    $("result").textContent = "啟動失敗：" + e.message;
+    $("start").disabled = false;
+  }
+};
 
-    function startVideo() {
-      navigator.mediaDevices.getUserMedia({ video: {} })
-        .then(stream => { video.srcObject = stream; })
-        .catch(err => { resultDiv.innerText = "無法開啟攝影機：" + err; });
+async function detect() {
+  const faces = await faceapi
+    .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+    .withAgeAndGender();
+
+  const size = { width: video.videoWidth, height: video.videoHeight };
+  canvas.width = size.width;
+  canvas.height = size.height;
+  faceapi.draw.drawDetections(canvas, faceapi.resizeResults(faces, size));
+
+  if (faces.length > 0) {
+    // 多張臉時，只看最大（最靠近鏡頭）的那一張
+    faces.sort((a, b) => b.detection.box.area - a.detection.box.area);
+    const age = Math.round(faces[0].age);
+    const label = age >= 18 ? "成人（放行）" : (age >= 12 ? "青少年（需登記）" : "兒童（警報）");
+    $("result").textContent = `偵測年齡：${age} 歲 → ${label}`;
+
+    // 每 3 秒傳送一次到 Adafruit IO
+    if (Date.now() - lastSendTime > 3000) {
+      sendToAdafruit(age);
+      lastSendTime = Date.now();
     }
+  } else {
+    $("result").textContent = "未偵測到人臉";
+  }
+  setTimeout(detect, 500);
+}
 
-    video.addEventListener('play', () => {
-      setInterval(async () => {
-        const detections = await faceapi
-          .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
-          .withAgeAndGender();
-
-        if (detections.length > 0) {
-          const age = Math.round(detections[0].age);
-          let label = age >= 18 ? "成人（放行）" : (age >= 12 ? "青少年（需登記）" : "兒童（警報）");
-          resultDiv.innerText = `偵測年齡：${age} 歲 → ${label}`;
-
-          // 每 3 秒傳送一次到 Adafruit IO，避免超過免費額度
-          const now = Date.now();
-          if (now - lastSendTime > 3000) {
-            sendToAdafruit(age);
-            lastSendTime = now;
-          }
-        } else {
-          resultDiv.innerText = "未偵測到人臉";
-        }
-      }, 1000);
-    });
-
-    function sendToAdafruit(age) {
-      const url = `https://io.adafruit.com/api/v2/${AIO_USERNAME}/feeds/${AIO_FEED}/data`;
-      fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-AIO-Key": AIO_KEY
-        },
-        body: JSON.stringify({ value: age })
-      })
-      .then(res => {
-        if (res.ok) statusDiv.innerText = `已傳送年齡 ${age} 歲至雲端`;
-        else statusDiv.innerText = "雲端傳送失敗，請檢查 Key 與 Feed 名稱";
-      })
-      .catch(err => { statusDiv.innerText = "連線錯誤：" + err; });
-    }
-  </script>
-</body>
-</html>
+async function sendToAdafruit(age) {
+  try {
+    const res = await fetch(`https://io.adafruit.com/api/v2/${AIO_USERNAME}/feeds/${AIO_FEED}/data`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json",
