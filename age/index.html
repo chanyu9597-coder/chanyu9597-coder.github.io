@@ -6,18 +6,21 @@
 <title>AI 年齡偵測：智慧門禁系統</title>
 <style>
   body { font-family: sans-serif; text-align: center; margin: 0; padding: 12px; background: #f4f4f9; }
-  button { font-size: 18px; padding: 10px 20px; margin: 8px; width: 90%; max-width: 360px; cursor: pointer; }
+  input, button { font-size: 16px; padding: 10px; margin: 6px; width: 90%; max-width: 360px; box-sizing: border-box; }
+  button { font-size: 18px; cursor: pointer; }
   #box { position: relative; display: inline-block; width: 100%; max-width: 480px; }
   video { width: 100%; border-radius: 10px; border: 2px solid #333; }
   canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
   #result { font-size: 24px; font-weight: bold; margin: 10px; color: #2c3e50; }
-  #status { font-size: 16px; color: #555; }
+  #status { font-size: 16px; color: #555; margin-bottom: 8px; }
 </style>
 </head>
 <body>
 <h2>AI 年齡偵測：智慧門禁系統</h2>
+<input id="key" type="password" placeholder="貼上你的 Adafruit IO 金鑰">
+<br>
 <button id="start">開始偵測</button>
-<div id="result">請點擊上方按鈕開始</div>
+<div id="result">請輸入金鑰並點擊開始偵測</div>
 <div id="status">等待偵測中</div>
 <div id="box">
   <video id="video" autoplay muted playsinline></video>
@@ -26,30 +29,40 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
 <script>
-// ===== 你的 Adafruit IO 設定 =====
 const AIO_USERNAME = "chanyu9597";
-const AIO_KEY = "aio_gGmN06aGasW8FuhsAQjkMMlLGH1z";
 const AIO_FEED = "age";
-// ================================
-
 const MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/";
+
 const $ = id => document.getElementById(id);
 const video = $("video"), canvas = $("canvas");
 let lastSendTime = 0;
 
+// 自動帶入上次存好的金鑰
+$("key").value = localStorage.getItem("aioKey") || "";
+
 $("start").onclick = async () => {
+  const key = $("key").value.trim();
+  if (!key) {
+    $("result").textContent = "請先貼上 AIO 金鑰喔！";
+    return;
+  }
+  localStorage.setItem("aioKey", key);
   $("start").disabled = true;
+
   try {
+    $("result").textContent = "請求相機權限中…";
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user" },
+      audio: false
+    });
+    await video.play();
+
     $("result").textContent = "載入 AI 模型中…";
     await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
     await faceapi.nets.ageGenderNet.loadFromUri(MODEL_URL);
-    
-    $("result").textContent = "請求相機權限中…";
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-    await video.play();
     detect();
   } catch (e) {
-    $("result").textContent = "啟動失敗：" + e.message;
+    $("result").textContent = "啟動失敗：" + (e.name || "") + " " + (e.message || e);
     $("start").disabled = false;
   }
 };
@@ -65,13 +78,11 @@ async function detect() {
   faceapi.draw.drawDetections(canvas, faceapi.resizeResults(faces, size));
 
   if (faces.length > 0) {
-    // 多張臉時，只看最大（最靠近鏡頭）的那一張
     faces.sort((a, b) => b.detection.box.area - a.detection.box.area);
     const age = Math.round(faces[0].age);
     const label = age >= 18 ? "成人（放行）" : (age >= 12 ? "青少年（需登記）" : "兒童（警報）");
     $("result").textContent = `偵測年齡：${age} 歲 → ${label}`;
 
-    // 每 3 秒傳送一次到 Adafruit IO
     if (Date.now() - lastSendTime > 3000) {
       sendToAdafruit(age);
       lastSendTime = Date.now();
@@ -83,10 +94,11 @@ async function detect() {
 }
 
 async function sendToAdafruit(age) {
+  const key = $("key").value.trim();
   try {
     const res = await fetch(`https://io.adafruit.com/api/v2/${AIO_USERNAME}/feeds/${AIO_FEED}/data`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-AIO-Key": AIO_KEY },
+      headers: { "Content-Type": "application/json", "X-AIO-Key": key },
       body: JSON.stringify({ value: age })
     });
     $("status").textContent = res.ok ? `已上傳年齡：${age} 歲` : `上傳失敗，代碼 ${res.status}`;
